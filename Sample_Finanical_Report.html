@@ -53,7 +53,9 @@ td.left,th.left{text-align:left}
 .note{color:var(--muted);font-size:12px;margin:10px 2px 0}
 .pill{font-weight:650}
 .status-ok{color:var(--good);font-weight:650}
-.about p,.about li{max-width:78ch}
+.about p,.about li{max-width:none}
+.about .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr));gap:8px 40px;align-items:start}
+.about .cols h2:first-child{margin-top:14px}
 .rm td,.rm th{white-space:normal;vertical-align:top}.rm td:first-child{min-width:150px}
 .about code{background:var(--soft);padding:1px 5px;border-radius:4px;font-size:12.5px}
 .about h2{margin-top:14px}
@@ -926,9 +928,11 @@ function pageControls() {
 function pageReadme() {
   const go = (id, label) => `<button class="lnk" data-goto="${id}">${label}</button>`;
   return `<div class="card about">
+  <div class="cols"><div>
   <h2>What this is</h2>
   <p>A sample of the finance reporting I build, laid out like a Power BI report: income statement variance, a full-year forecast, project margin and cost, cash and receivables, and the data controls behind them. It follows the type of work on my résumé (partner-facing operational and financial dashboards, AR and cash flow, month-end reconciliations, margin and cost forecasting), using a fictional ground-transportation company with airline, insurance and corporate partners. <b>All data is synthetic.</b> It is not a copy of any past employer's or client's report.</p>
 
+  </div><div>
   <h2>How to use it</h2>
   <ul>
     <li><b>Slicers:</b> pick a reporting period and a region at the top. Every page and drill-down follows them.</li>
@@ -936,6 +940,7 @@ function pageReadme() {
     <li><b>Forecast scenarios:</b> on the ${go("forecast", "Forecast")} page, the Scenario menu switches between base, budget pace, downside and upside. Actual months never change.</li>
     <li>▲ F is favourable and ▼ U is unfavourable against budget (lower cost is favourable). The address bar updates, so any view can be shared as a link.</li>
   </ul>
+  </div></div>
 
   <h2>The pages</h2>
   <div class="tw"><table class="rm"><tbody>
