@@ -76,6 +76,10 @@ tbody tr.click:hover{background:#DCE8F2}
 th[aria-sort=ascending] .ind,th[aria-sort=descending] .ind{color:var(--teal);font-weight:700}
 .tw.scroll{max-height:440px;overflow:auto}
 .tw.scroll thead th{position:sticky;top:0;background:var(--card);z-index:1}
+.plain ul{list-style:none;margin:8px 0;padding:0;display:grid;gap:8px}
+.plain li{display:flex;gap:10px;align-items:baseline;line-height:1.5;max-width:110ch}
+.plain li .sy{flex:0 0 14px;font-size:12px}
+.plain li[data-k=good] .sy{color:var(--good)}.plain li[data-k=bad] .sy,.plain li[data-k=warn] .sy{color:var(--bad)}.plain li[data-k=warn] .sy{color:var(--warn)}.plain li[data-k=mut] .sy{color:var(--muted)}
 .pn{white-space:normal!important;min-width:210px;max-width:300px}
 .hint{color:var(--muted);font-size:12.5px;flex:1 1 260px;text-align:right;align-self:center}
 #tip{position:fixed;z-index:80;pointer-events:none;display:none;background:#0B2545;color:#fff;padding:9px 11px;border-radius:6px;font-size:12.5px;line-height:1.4;max-width:300px;box-shadow:0 4px 14px rgba(0,0,0,.28)}
@@ -582,6 +586,128 @@ const kpiTip = (key, label, A, B) => { const m = MET[key], a = m.g(A), b = m.g(B
   return tip(label, [["Actual YTD", mfmt(m, a)], ["Budget YTD", mfmt(m, b)], ["Variance", v.t, v.k]], "Click for month, region and service-line detail"); };
 
 /* ---------- pages ---------- */
+
+/* ---------- plain-language summary (written from the same numbers as the page) ---------- */
+const sM = (v) => (v < 0 ? "−" + M1(-v) : M1(v));
+function plainSummary(p, r) {
+  const ytd = Calc.ytdPeriods(p), a = Calc.pl(D, ytd, r, "a"), b = Calc.pl(D, ytd, r, "b");
+  const out = [], money = (v) => sM(Math.abs(v)), pct = (v, base) => (base ? ` (${(Math.abs(v / base) * 100).toFixed(0)}%)` : "");
+  const rv = a.revenue - b.revenue, ev = a.ebitda - b.ebitda;
+  const revWord = !b.revenue || Math.abs(rv / b.revenue) < 0.02 ? "in line with budget" : `${money(rv)} ${rv > 0 ? "ahead of" : "behind"} budget`;
+  const evWord = !b.ebitda || Math.abs(ev / b.ebitda) < 0.02 ? "in line with budget" : `${money(ev)}${pct(ev, b.ebitda)} ${ev > 0 ? "above" : "below"} budget`;
+  const profitK = !b.ebitda || Math.abs(ev / b.ebitda) < 0.02 ? "mut" : ev > 0 ? "good" : "bad";
+  const status = profitK === "bad" ? "Revenue is on plan but profit is behind budget" : profitK === "good" ? "Profit is ahead of budget" : "Results are in line with budget";
+  const headline = Math.abs(rv / (b.revenue || 1)) < 0.02 ? status : profitK === "bad" ? "Revenue and profit are behind budget" : "Results are ahead of budget";
+  out.push({ k: profitK, h: `<b>Overall:</b> revenue so far this year is ${sM(a.revenue)}, ${revWord}. Operating profit before depreciation (EBITDA) is ${sM(a.ebitda)}, ${evWord}.` });
+
+  const gp = (a.grossMarginPct - b.grossMarginPct) * 100, dc = a.directCosts - b.directCosts, ox = a.opex - b.opex;
+  if (a.grossMarginPct !== null && b.grossMarginPct !== null)
+    out.push({ k: gp < -0.5 ? "bad" : gp > 0.5 ? "good" : "mut", h: `<b>Why:</b> gross margin (what is left of revenue after direct costs) is ${PCT(a.grossMarginPct)} against a planned ${PCT(b.grossMarginPct)}, ${Math.abs(gp).toFixed(1)} points ${gp >= 0 ? "better" : "worse"}. Direct costs are ${money(dc)} ${dc > 0 ? "over" : "under"} budget and overhead is ${money(ox)} ${ox > 0 ? "over" : "under"} budget.` });
+
+  const sls = D.serviceLines.map((s) => { const A = Calc.pl(D, ytd, r, "a", s), B = Calc.pl(D, ytd, r, "b", s); return { s, d: A.grossMarginPct === null || B.grossMarginPct === null ? null : (A.grossMarginPct - B.grossMarginPct) * 100 }; }).filter((x) => x.d !== null).sort((x, y) => x.d - y.d);
+  let where = "";
+  if (sls.length) where += sls[0].d < -1 ? `${sls[0].s} has the weakest margin, ${Math.abs(sls[0].d).toFixed(1)} points below its plan.` : "No service line is more than 1 point below its margin plan.";
+  if (r === "ALL") { const rg = Object.keys(D.regions).map((x) => ({ x, d: Calc.pl(D, ytd, x, "a").ebitda - Calc.pl(D, ytd, x, "b").ebitda })).sort((m, n) => m.d - n.d);
+    if (rg[0].d < 0) where += ` ${D.regions[rg[0].x]} has the largest profit shortfall (${money(rg[0].d)} below budget).`; }
+  if (where) out.push({ k: sls.length && sls[0].d < -1 ? "warn" : "mut", h: `<b>Where:</b> ${where}` });
+
+  const o = Calc.outlook(D, p, r, "base");
+  if (o.futurePs.length) { const gap = o.outlook.ebitda - o.budget.ebitda;
+    out.push({ k: gap < 0 ? "warn" : "good", h: `<b>Outlook:</b> if recent trends continue, full-year EBITDA lands near ${sM(o.outlook.ebitda)} against a budget of ${sM(o.budget.ebitda)}, about ${money(gap)} ${gap < 0 ? "short" : "ahead"}. <button class="lnk" data-goto="forecast">See the forecast</button>` }); }
+
+  const w = Calc.wip(D, p, r);
+  if (w.jobs) { const over = w.eac - w.bc;
+    out.push({ k: w.lossJobs || over > 0 ? "warn" : "good", h: `<b>Projects:</b> across ${w.jobs} fixed-price jobs, the cost to finish is now estimated at ${money(over)} ${over > 0 ? "more" : "less"} than budgeted.${w.lossJobs ? ` ${w.lossJobs === 1 ? "One job is" : w.lossJobs + " jobs are"} now expected to lose money.` : " No job is expected to lose money."} <button class="lnk" data-goto="wip">See the jobs</button>` }); }
+
+  const ar = Calc.receivables(D, p, r), over90 = ar.aging[4].amt;
+  out.push({ k: ar.outstanding && ar.overdue / ar.outstanding > 0.3 ? "warn" : "mut", h: `<b>Cash:</b> ${sM(Calc.cashBalance(D, p, r))} in the bank.${ar.dso === null ? "" : ` Roughly ${Math.round(ar.dso)} days of billing is still unpaid (DSO).`} ${money(ar.overdue)}${pct(ar.overdue, ar.outstanding)} of unpaid invoices are overdue${over90 > 0 ? `, ${money(over90)} of it by more than 90 days` : ""}. <button class="lnk" data-goto="cash">See receivables</button>` });
+  return { headline, items: out, note: `Written automatically from the figures below, as of ${dlabel(Calc.monthEnd(p))}. It changes with the period and region you choose. Figures are year to date unless stated.` };
+}
+
+/* ---------- plain-language summaries for the other tabs ---------- */
+const SYM = { good: "▲", bad: "▼", warn: "▼", mut: "●" };
+function plainCard(ps, mb) {
+  return `<div class="card plain"${mb ? ` style="margin-bottom:${mb}px"` : ""}><h2>${esc(ps.headline)}</h2>
+  <ul>${ps.items.map((x) => `<li data-k="${x.k}"><span class="sy" aria-hidden="true">${SYM[x.k]}</span><span>${x.h}</span></li>`).join("")}</ul>
+  <p class="note">${ps.note}</p></div>`;
+}
+const mny = (v) => M1(Math.abs(v));
+const near = (a, b, tol) => !b || Math.abs((a - b) / b) < (tol || 0.02);
+const vs = (a, b, hi, lo, same) => (near(a, b) ? same || "in line with budget" : `${mny(a - b)} (${(Math.abs((a - b) / b) * 100).toFixed(0)}%) ${a > b ? hi : lo} budget`);
+
+function plainPL(p, r) {
+  const ytd = Calc.ytdPeriods(p), py = Calc.shiftYear(ytd, -1), items = [];
+  const mA = Calc.pl(D, [p], r, "a"), mB = Calc.pl(D, [p], r, "b"), yA = Calc.pl(D, ytd, r, "a"), yB = Calc.pl(D, ytd, r, "b"), pY = Calc.pl(D, py, r, "a");
+  const eK = near(yA.ebitda, yB.ebitda) ? "mut" : yA.ebitda > yB.ebitda ? "good" : "bad";
+  const headline = eK === "bad" ? "Year-to-date profit is behind budget" : eK === "good" ? "Year-to-date profit is ahead of budget" : "Year-to-date results are in line with budget";
+  items.push({ k: near(mA.ebitda, mB.ebitda) ? "mut" : mA.ebitda > mB.ebitda ? "good" : "bad", h: `<b>This month (${plabel(p)}):</b> revenue was ${sM(mA.revenue)}, ${vs(mA.revenue, mB.revenue, "ahead of", "behind")}. EBITDA, the profit before depreciation, was ${sM(mA.ebitda)}, ${Math.abs(mB.ebitda) < 5e5 ? `${mny(mA.ebitda - mB.ebitda)} ${mA.ebitda > mB.ebitda ? "above" : "below"} budget` : vs(mA.ebitda, mB.ebitda, "above", "below")}.` });
+  items.push({ k: eK, h: `<b>Year to date:</b> revenue is ${sM(yA.revenue)}, ${vs(yA.revenue, yB.revenue, "ahead of", "behind")}. EBITDA is ${sM(yA.ebitda)}, ${Math.abs(yB.ebitda) < 5e5 ? `${mny(yA.ebitda - yB.ebitda)} ${yA.ebitda > yB.ebitda ? "above" : "below"} budget` : vs(yA.ebitda, yB.ebitda, "above", "below")}.` });
+  const dr = [["revenue", "Revenue", 0, yA.revenue - yB.revenue], ["directCosts", "Direct costs", 1, -(yA.directCosts - yB.directCosts)], ["opex", "Overhead", 1, -(yA.opex - yB.opex)]].sort((x, y) => x[3] - y[3]);
+  const w = dr[0], bst = dr[2];
+  if (w[3] < 0 && !near(yA.ebitda, yB.ebitda)) items.push({ k: "warn", h: `<b>Biggest drag on profit:</b> ${w[2] ? w[1].toLowerCase() : "revenue"} ${w[2] ? `is ${mny(w[3])} over budget` : `is ${mny(w[3])} below budget`}.${bst[3] > 0 ? ` The best offset is ${bst[2] ? bst[1].toLowerCase() : "revenue"}, ${mny(bst[3])} ${bst[2] ? "under" : "above"} budget.` : ""}` });
+  else if (dr[2][3] > 0 && eK === "good") items.push({ k: "good", h: `<b>Biggest help to profit:</b> ${bst[2] ? bst[1].toLowerCase() + " is " + mny(bst[3]) + " under" : "revenue is " + mny(bst[3]) + " above"} budget.` });
+  if (pY.revenue) { const g = yA.revenue / pY.revenue - 1; items.push({ k: g >= 0 ? "good" : "warn", h: `<b>Against last year:</b> revenue is ${(Math.abs(g) * 100).toFixed(1)}% ${g >= 0 ? "higher" : "lower"} than the same months of last year.` }); }
+  items.push({ k: "mut", h: `<b>How to use this page:</b> click any line to see what builds it up by month, region and service line. <button class="lnk" data-goto="forecast">See where the full year is heading</button>` });
+  return { headline, items, note: `Written automatically from the table below, as of ${dlabel(Calc.monthEnd(p))}. It changes with the period and region you choose.` };
+}
+
+function plainForecast(p, r, sk) {
+  const o = Calc.outlook(D, p, r, sk), base = Calc.outlook(D, p, r, "base"), bt = Calc.backtest(D, r), FY = Calc.year(p), items = [];
+  const gap = o.outlook.ebitda - o.budget.ebitda, rg = o.outlook.revenue - o.budget.revenue, hasFc = o.futurePs.length > 0;
+  const k = near(o.outlook.ebitda, o.budget.ebitda) ? "mut" : gap > 0 ? "good" : "bad";
+  const headline = (hasFc ? "" : "Final result: ") + (k === "bad" ? `FY${FY} profit is heading below budget` : k === "good" ? `FY${FY} profit is heading ahead of budget` : `FY${FY} profit is heading to budget`);
+  items.push({ k, h: `<b>Where the year lands:</b> ${hasFc ? `with ${plabel(p)} actuals plus a forecast for the remaining ${o.futurePs.length} month${o.futurePs.length > 1 ? "s" : ""}, ` : "the year is closed. "}revenue is ${sM(o.outlook.revenue)}, ${vs(o.outlook.revenue, o.budget.revenue, "ahead of", "behind")}. EBITDA is ${sM(o.outlook.ebitda)} against a budget of ${sM(o.budget.ebitda)}, ${near(o.outlook.ebitda, o.budget.ebitda) ? "about on plan" : `${mny(gap)} ${gap > 0 ? "ahead" : "short"}`}.` });
+  if (hasFc) { const toDate = o.actual.ebitda - Calc.pl(D, o.actualPs, r, "b").ebitda, rest = o.forecast.ebitda - Calc.pl(D, o.futurePs, r, "b").ebitda;
+    items.push({ k: "mut", h: `<b>How much is already locked in:</b> the months already closed are ${mny(toDate)} ${toDate >= 0 ? "ahead of" : "behind"} budget on EBITDA. The forecast months add a further ${mny(rest)} ${rest >= 0 ? "ahead" : "behind"}.` }); }
+  if (r === "ALL") { const rr = Object.keys(D.regions).map((x) => { const q = Calc.outlook(D, p, x, sk); return { x, d: q.outlook.ebitda - q.budget.ebitda }; }).sort((a, b) => a.d - b.d);
+    if (rr[0].d < 0) items.push({ k: "warn", h: `<b>Where the gap is:</b> ${D.regions[rr[0].x]} has the biggest full-year profit shortfall, ${mny(rr[0].d)} below its budget.` }); }
+  const sn = Calc.SCENARIOS[sk];
+  if (sk !== "base" && sn) { const d = o.outlook.ebitda - base.outlook.ebitda; items.push({ k: "mut", h: `<b>Scenario selected (${esc(sn.name)}):</b> full-year EBITDA is ${mny(d)} ${d >= 0 ? "higher" : "lower"} than in the base case. Only the forecast months change, never the closed months.` }); }
+  else if (hasFc) items.push({ k: "mut", h: `<b>How the forecast works:</b> each remaining month starts from its budget and is adjusted by how far actuals have been running from budget over the last three months. Use the scenario selector to test a better or worse case.` });
+  const fe = bt.forecastError.ebitda, be = bt.budgetError.ebitda;
+  if (fe !== null && be !== null) items.push({ k: fe < be ? "good" : "warn", h: `<b>How much to trust it:</b> tested one month ahead over ${bt.rows.length} months, the forecast missed EBITDA by about ${PCT(fe)} on average, against ${PCT(be)} for the budget. ${fe < be ? "It has been a closer guide than the budget." : "It has not been a closer guide than the budget."}` });
+  return { headline, items, note: `Written automatically from the figures below, as of the ${plabel(p)} close, using the ${esc(sn ? sn.name : sk)} scenario. It changes with the period, region and scenario you choose.` };
+}
+
+function plainWIP(p, r) {
+  const w = Calc.wip(D, p, r), items = [];
+  if (!w.jobs) return { headline: "No fixed-price jobs are reporting for this selection", items: [{ k: "mut", h: "Choose another period or region." }], note: "Written automatically from the figures below." };
+  const cv = w.eac - w.bc, em = w.estMarginPct, bm = w.budMarginPct, dm = (em - bm) * 100;
+  const headline = w.lossJobs ? `${w.lossJobs === 1 ? "One job is" : w.lossJobs + " jobs are"} expected to lose money` : cv > 0 ? "Job costs are running over budget" : "Jobs are on or under budget";
+  items.push({ k: dm < -0.5 ? "bad" : dm > 0.5 ? "good" : "mut", h: `<b>Overall:</b> ${w.jobs} fixed-price job${w.jobs > 1 ? "s are" : " is"} about ${PCT(w.earned / w.cv, 0)} complete. ${w.jobs > 1 ? "They are" : "It is"} expected to earn a ${PCT(em)} margin, against ${PCT(bm)} at pricing${Math.abs(dm) < 0.5 ? ", so on plan" : `, ${Math.abs(dm).toFixed(1)} points ${dm < 0 ? "worse" : "better"}`}.` });
+  items.push({ k: cv > 0 ? "warn" : "good", h: `<b>Cost to finish:</b> total cost at completion is now estimated at ${sM(w.eac)} against a budget of ${sM(w.bc)}, ${Math.abs(cv) < 5e4 ? "in line with plan." : `which is ${mny(cv)} ${cv > 0 ? "more" : "less"} than planned.`}` });
+  const eros = w.rows.slice().sort((a, b) => (a.gm - a.bgm) - (b.gm - b.bgm)).filter((x) => x.gm - x.bgm < -0.01).slice(0, 2);
+  if (eros.length) items.push({ k: "warn", h: `<b>Jobs to look at first:</b> ${eros.map((x) => `${esc(x.name)} (margin ${((x.bgm - x.gm) * 100).toFixed(1)} points below plan${x.loss ? ", expected to lose money" : ""})`).join("; ")}. Click a job in the table for its history.` });
+  const watch = w.rows.filter((x) => !x.loss && x.gm < 0.15).length;
+  if (watch) items.push({ k: "mut", h: `<b>Margin watch:</b> ${watch} more job${watch > 1 ? "s have" : " has"} an expected margin under 15%.` });
+  items.push({ k: "mut", h: `<b>Billing:</b> ${sM(w.assets)} of work has been done but not yet invoiced, and ${sM(w.liabilities)} has been invoiced ahead of the work. <button class="lnk" data-goto="cash">See what is owed to us</button>` });
+  return { headline, items, note: `Written automatically from the figures below, as of ${dlabel(Calc.monthEnd(p))}. Job figures are a snapshot at that date, not a total over time.` };
+}
+
+function plainCash(p, r) {
+  const ar = Calc.receivables(D, p, r), months = D.closedPeriods.filter((x) => x <= p), items = [];
+  const bal = Calc.cashBalance(D, p, r), prev = months.length > 1 ? Calc.cashBalance(D, months[months.length - 2], r) : null;
+  const sh = ar.outstanding ? ar.overdue / ar.outstanding : 0, over90 = ar.aging[4].amt;
+  const headline = sh > 0.3 ? "A large share of unpaid invoices is overdue" : sh > 0.15 ? "Some invoices are overdue" : "Collections are in good shape";
+  items.push({ k: "mut", h: `<b>Cash:</b> ${sM(bal)} in the bank at ${dlabel(ar.asOf)}${r !== "ALL" ? " (regional cash shows postings by region, not a separate bank account)" : ""}${prev === null ? "." : `, ${mny(bal - prev)} ${bal >= prev ? "more" : "less"} than a month earlier.`}` });
+  items.push({ k: "mut", h: `<b>Owed to us:</b> ${sM(ar.outstanding)} across ${ar.count} unpaid invoices.${ar.dso === null ? "" : ` On average that is about ${Math.round(ar.dso)} days of billing, the measure called DSO. A lower number means customers pay faster.`}` });
+  items.push({ k: sh > 0.3 ? "bad" : sh > 0.15 ? "warn" : "good", h: `<b>Overdue:</b> ${ar.overdue < 5e4 ? "almost nothing" : `${sM(ar.overdue)} (${(sh * 100).toFixed(0)}%)`} is past its due date${over90 > 0 ? `, and ${sM(over90)} of that is more than 90 days late` : ""}.` });
+  const od = ar.open.filter((x) => x.dpd > 0).sort((a, b) => b.amt - a.amt);
+  if (od.length) { const t3 = od.slice(0, 3), s3 = t3.reduce((s, x) => s + x.amt, 0);
+    items.push({ k: "warn", h: `<b>Where to chase:</b> the three largest overdue invoices total ${sM(s3)}, ${ar.overdue ? ((s3 / ar.overdue) * 100).toFixed(0) : 0}% of everything overdue. The largest is ${sM(t3[0].amt)} for ${esc(D.projects[t3[0].proj] || t3[0].proj)}, ${t3[0].dpd} days late. Click an invoice in the table below for detail.` }); }
+  return { headline, items, note: `Written automatically from the figures below, as of ${dlabel(ar.asOf)}. It changes with the period and region you choose.` };
+}
+
+function plainControls() {
+  const C = D.controls, tests = C.reduce((s, c) => s + c.tests, 0), failed = C.reduce((s, c) => s + c.failed, 0), bad = C.filter((c) => c.failed);
+  const headline = failed ? `${failed} check${failed > 1 ? "s" : ""} failed` : "Every check passed";
+  const items = [{ k: failed ? "bad" : "good", h: failed ? `<b>Result:</b> ${failed} of ${tests} tests failed, in ${bad.map((c) => esc(c.name)).join(", ")}. The figures in this report should not be relied on until that is resolved.` : `<b>Result:</b> all ${tests} tests across ${C.length} checks passed, so the numbers in this report agree with each other.` },
+    { k: "mut", h: `<b>What the checks do:</b> they confirm that debits equal credits, that invoices and payments tie back to the ledger, and that the income statement, receivables and job reports all come from the same underlying records.` },
+    { k: "mut", h: `<b>Why it matters:</b> a finance report is only useful if it can be trusted. A failed check would stop the report from being published.` },
+    { k: "mut", h: `<b>How to use this page:</b> click any check to see what it proves and where its code lives.` }];
+  return { headline, items, note: `These checks cover the whole dataset, so they do not change with the period or region. Last run ${D.executedOn}. All data in this report is synthetic.` };
+}
+
 function pageExec() {
   const p = state.period, r = state.region, ytd = Calc.ytdPeriods(p);
   const a = Calc.pl(D, ytd, r, "a"), b = Calc.pl(D, ytd, r, "b");
@@ -602,8 +728,10 @@ function pageExec() {
     return [tip(esc(s), [["Gross margin actual", PCT(A.grossMarginPct)], ["Budget", `${sb[i].toFixed(1)}%`], ["Variance", v.t, v.k], ["Revenue YTD", M2(A.revenue)]], "Click for the service-line detail"), `sl:${s}`, `${s} gross margin`]; });
   const pyA = Calc.pl(D, Calc.shiftYear(ytd, -1), r, "a");
   const cashTip = tip("Cash balance", [["Closing cash", M2(Calc.cashBalance(D, p, r))], ["Open AR", M2(ar.outstanding)], ["DSO", ar.dso === null ? "–" : `${Math.round(ar.dso)} days`]], "Click for movement by region");
+  const ps = plainSummary(p, r);
   return `
-  <div class="grid kpis">
+  ${plainCard(ps)}
+  <div class="grid kpis" style="margin-top:14px">
     ${kpi(`Revenue YTD`, M1(a.revenue), `${rv.t} vs budget`, rv.k, "met:revenue", tip("Revenue YTD", [["Actual", M2(a.revenue)], ["Budget", M2(b.revenue)], ["Variance", rv.t, rv.k], ...(pyA.revenue ? [["Prior-year YTD", M2(pyA.revenue)]] : [])], "Click for month, region and service-line detail"))}
     ${kpi(`Gross margin % YTD`, PCT(a.grossMarginPct), `${arrow(gmv >= 0)} ${Math.abs(gmv).toFixed(1)} pts vs budget`, cls(gmv >= 0), "met:gm", kpiTip("gm", "Gross margin % YTD", a, b))}
     ${kpi(`EBITDA YTD (non-GAAP)`, M1(a.ebitda), `${eb.t} vs budget`, eb.k, "met:ebitda", kpiTip("ebitda", "EBITDA YTD (non-GAAP)", a, b))}
@@ -629,7 +757,7 @@ function pagePL() {
   const rows = LINES.map(([n, k, cost, sub]) => { const v = mvar(MET[k], yA[k], yB[k]);
     const tp = tip(n, [["Month actual", M2(mA[k])], ["Month budget", M2(mB[k])], ["YTD actual", M2(yA[k])], ["YTD budget", M2(yB[k])], ["YTD variance", v.t, v.k], ...(hasPY ? [["Prior-year YTD", M2(pY[k])]] : [])], "Click for month, region and service-line detail");
     return `<tr class="click ${sub ? "sub" : ""}" data-d="met:${k}" data-tip="${esc(tp)}"><td><button class="lnk">${n}</button></td>${cell(mA, mB, k, cost)}${cell(yA, yB, k, cost)}<td class="mut">${hasPY ? M2(pY[k]) : "–"}</td></tr>`; }).join("");
-  return `<div class="card"><h2>Income statement: actual vs budget, ${plabel(p)} and FY${Calc.year(p)} year to date (CAD millions)</h2>
+  return `${plainCard(plainPL(p, r), 14)}<div class="card"><h2>Income statement: actual vs budget, ${plabel(p)} and FY${Calc.year(p)} year to date (CAD millions)</h2>
   <div class="tw"><table><thead><tr><th scope="col">&nbsp;</th><th scope="col">${pshort(p)} Actual</th><th scope="col">Budget</th><th scope="col">Var $</th><th scope="col">Var %</th><th scope="col">YTD Actual</th><th scope="col">YTD Budget</th><th scope="col">Var $</th><th scope="col">Var %</th><th scope="col">PY YTD</th></tr></thead><tbody>${rows}</tbody></table></div>
   <p class="note">Click any line to see its year-to-date build-up by month, region and service line. EBITDA is a management-defined, non-GAAP measure. Fixed-price revenue follows cost-to-cost over time; unit-price work is recognised as invoiced. Cost lines show a lower actual as favourable. The P&amp;L has no financing or income tax lines, so it ends at operating income.</p></div>`;
 }
@@ -665,6 +793,7 @@ function pageForecast() {
     <div><h2 style="margin:0">FY${FY} outlook: ${hasFc ? `${plabel(p)} actuals plus forecast for ${o.futurePs.length} remaining month${o.futurePs.length > 1 ? "s" : ""}` : "full year closed, no forecast months remain"}</h2>
     <div class="note" style="margin:4px 0 0">Forecast prepared at the ${plabel(p)} close using a documented run-rate method. Actual months are never changed by a scenario.</div></div>
     <label class="scen">Scenario<select id="scen" aria-label="Forecast scenario">${sel}</select></label></div></div>
+  ${plainCard(plainForecast(p, r, sk), 14)}
   <div class="grid kpis">
     ${kp("revenue", `Revenue outlook FY${FY}`, py === null ? [] : [["Growth on prior year", `${py >= 0 ? "▲" : "▼"} ${(Math.abs(py) * 100).toFixed(1)}%`, py >= 0 ? "good" : "bad"]])}
     ${kp("gm", "Gross margin % outlook")}
@@ -734,7 +863,7 @@ function pageWIP() {
     const tp = tip(esc(code(x.id)) + " " + esc(D.regions[x.reg]), [["% complete", PCT(x.pct, 1)], ["Budget cost", M2(x.bc)], ["Est. cost at completion", M2(x.eac)], ["Cost vs budget", `${cvv > 0 ? "▼ U " : "▲ F "}${M2(Math.abs(cvv))}`, cvv > 0 ? "bad" : "good"], ["Est. margin", `${PCT(x.gm)} (budget ${PCT(x.bgm)})`], ["Status", s.t, s.k]], "Click for history, calculation and invoices");
     return `<tr class="click" data-d="proj:${esc(x.id)}" data-tip="${esc(tp)}"><td class="pn"><button class="lnk">${esc(x.name)}</button></td><td>${PCT(x.pct, 0)}</td><td>${M2(x.bc)}</td><td>${M2(x.eac)}</td><td class="${cvv > 0 ? "bad" : "good"} pill">${cvv > 0 ? "▼ U" : "▲ F"} ${M2(Math.abs(cvv))}</td><td class="mut">${PCT(x.bgm)}</td><td>${PCT(x.gm)}</td><td class="${dpts >= 0 ? "good" : "bad"} pill">${dpts >= 0 ? "▲" : "▼"} ${Math.abs(dpts).toFixed(1)} pts</td><td>${M2(x.ob)}</td><td class="${s.k} pill">${s.t}</td></tr>`; }).join("");
   const t = (title, line) => tip(title, [], line);
-  return `<div class="grid kpis">
+  return `${plainCard(plainWIP(p, state.region), 14)}<div class="grid kpis">
     ${kpi("Jobs reporting", w.jobs, w.cv ? `Weighted ${PCT(w.earned / w.cv, 0)} complete` : "–", "mut", "wip:jobs", t("Jobs reporting", "Click to list every job"))}
     ${kpi("Forecast margin %", PCT(em), dm === null ? "–" : `${arrow(dm >= 0)} ${Math.abs(dm).toFixed(1)} pts vs budget margin ${PCT(bm)}`, dm === null ? "mut" : cls(dm >= 0), "wip:margin", tip("Forecast margin", [["Estimated margin", PCT(em)], ["Budget margin", PCT(bm)]], "Click to see which jobs moved the margin"))}
     ${kpi("Cost at completion vs budget", w.rows.length ? `${cv > 0 ? "▼ U " : "▲ F "}${M1(Math.abs(cv))}` : "–", `Est. ${M1(w.eac)} vs budget ${M1(w.bc)}`, cv > 0 ? "bad" : "good", "wip:margin", tip("Cost at completion", [["Estimate at completion", M2(w.eac)], ["Budget cost", M2(w.bc)]], "Click to see which jobs are over or under budget"))}
@@ -758,7 +887,7 @@ function pageCash() {
   const overdueList = ar.open.filter((x) => x.dpd > 0).sort((a, b) => b.amt - a.amt);
   const top = overdueList
     .map((x) => `<tr class="click" data-d="inv:${esc(x.id)}" data-tip="${esc(tip(esc(x.id.replace("INV-P-", "")), [["Amount", CAD(x.amt)], ["Due", dlabel(x.due)], ["Days past due", x.dpd]], "Click for the invoice detail"))}"><td>${esc(D.projects[x.proj] || x.proj)}</td><td><button class="lnk">${esc(x.id)}</button></td><td>${dlabel(x.due)}</td><td>${x.dpd}</td><td>${CAD(x.amt)}</td></tr>`).join("");
-  return `<div class="grid kpis">
+  return `${plainCard(plainCash(p, r), 14)}<div class="grid kpis">
     ${kpi("Cash balance", M1(Calc.cashBalance(D, p, r)), "GL account 1000", "mut", `cash:${p}`, tip("Cash balance", [["Closing cash", M2(Calc.cashBalance(D, p, r))]], "Click for movement by region"))}
     ${kpi("AR outstanding", M1(ar.outstanding), `${ar.count} open invoices`, "mut", "ar:all", tip("AR outstanding", [["Open invoices", ar.count], ["Amount", M2(ar.outstanding)]], "Click for aging, regions and invoices"))}
     ${kpi("AR overdue", M1(ar.overdue), `${ar.outstanding ? Math.round((ar.overdue / ar.outstanding) * 100) : 0}% of open AR`, "warn", "ar:over", tip("AR overdue", [["Amount", M2(ar.overdue)]], "Click to list the overdue invoices"))}
@@ -775,7 +904,7 @@ function pageCash() {
 function pageControls() {
   const C = D.controls, tests = C.reduce((s, c) => s + c.tests, 0), failed = C.reduce((s, c) => s + c.failed, 0);
   const rows = C.map((c) => `<tr class="click" data-d="ctl:${esc(c.id)}" data-tip="${esc(tip(esc(c.id) + " " + esc(c.name), [["Tests", c.tests], ["Failed", c.failed, c.failed ? "bad" : "good"]], "Click for what it proves and where it lives"))}"><td><button class="lnk">${esc(c.id)}</button></td><td class="left">${esc(c.name)}</td><td class="left mut" style="white-space:normal">${esc(c.obj)}</td><td>${c.tests}</td><td class="${c.failed ? "bad" : "good"} pill">${c.failed ? "✖ FAIL" : "✔ PASS"}</td></tr>`).join("");
-  return `<div class="grid kpis">
+  return `${plainCard(plainControls(), 14)}<div class="grid kpis">
     ${kpi("Control status", failed ? `✖ ${failed} failed` : `✔ All ${tests} passed`, `Last run ${D.executedOn}`, failed ? "bad" : "good")}
     ${kpi("Controls", C.length, "Reconciliations and integrity checks")}
     ${kpi("Journal imbalance", "$0.00", "Debits less credits", "good")}
