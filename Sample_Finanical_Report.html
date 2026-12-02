@@ -76,6 +76,13 @@ tbody tr.click:hover{background:#DCE8F2}
 th[aria-sort=ascending] .ind,th[aria-sort=descending] .ind{color:var(--teal);font-weight:700}
 .tw.scroll{max-height:440px;overflow:auto}
 .tw.scroll thead th{position:sticky;top:0;background:var(--card);z-index:1}
+.plain>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:10px;border-radius:6px}
+.plain>summary::-webkit-details-marker{display:none}
+.plain>summary h2{margin:0;flex:1}
+.plain>summary .chev{flex:0 0 auto;font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.plain>summary .chev::after{content:"\25BE";font-size:14px;transition:transform .15s}
+.plain:not([open])>summary .chev::after{transform:rotate(-90deg)}
+.plain>summary:focus-visible{outline:2px solid var(--teal);outline-offset:3px}
 .plain ul{list-style:none;margin:8px 0;padding:0;display:grid;gap:8px}
 .plain li{display:flex;gap:10px;align-items:baseline;line-height:1.5;max-width:110ch}
 .plain li .sy{flex:0 0 14px;font-size:12px}
@@ -627,10 +634,12 @@ function plainSummary(p, r) {
 /* ---------- plain-language summaries for the other tabs ---------- */
 const SYM = { good: "▲", bad: "▼", warn: "▼", mut: "●" };
 function plainCard(ps, mb) {
-  return `<div class="card plain"${mb ? ` style="margin-bottom:${mb}px"` : ""}><h2>${esc(ps.headline)}</h2>
+  return `<details class="card plain"${plainOpen ? " open" : ""}${mb ? ` style="margin-bottom:${mb}px"` : ""}><summary><h2>${esc(ps.headline)}</h2><span class="chev"><span class="mut">${plainOpen ? "Hide summary" : "Show summary"}</span></span></summary>
   <ul>${ps.items.map((x) => `<li data-k="${x.k}"><span class="sy" aria-hidden="true">${SYM[x.k]}</span><span>${x.h}</span></li>`).join("")}</ul>
-  <p class="note">${ps.note}</p></div>`;
+  <p class="note">${ps.note}</p></details>`;
 }
+let plainOpen = true;
+document.addEventListener("toggle", (e) => { const d = e.target; if (d && d.classList && d.classList.contains("plain")) { plainOpen = d.open; const l = d.querySelector("summary .mut"); if (l) l.textContent = d.open ? "Hide summary" : "Show summary"; } }, true);
 const mny = (v) => M1(Math.abs(v));
 const near = (a, b, tol) => !b || Math.abs((a - b) / b) < (tol || 0.02);
 const vs = (a, b, hi, lo, same) => (near(a, b) ? same || "in line with budget" : `${mny(a - b)} (${(Math.abs((a - b) / b) * 100).toFixed(0)}%) ${a > b ? hi : lo} budget`);
